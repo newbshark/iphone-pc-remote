@@ -114,6 +114,9 @@ def get_audio_state() -> dict[str, Any]:
             raw_sinks = json.loads(out_sinks)
             for s in raw_sinks:
                 name = s.get("name", "")
+                props = s.get("properties") or {}
+                if name == "echo-cancel-sink" or str(props.get("node.group", "")).startswith("echo-cancel"):
+                    continue
                 desc = s.get("description") or name
                 sinks.append({
                     "name": name,
@@ -523,6 +526,46 @@ _ALLOWED_KEYS: dict[str, list[str]] = {
 }
 
 
+def _switch_audio_sink(sink_name: str) -> tuple[bool, str]:
+    """Set default PipeWire sink and move active app playback streams to it."""
+    rc, _, err = _run(["pactl", "set-default-sink", sink_name])
+    if rc != 0:
+        return False, err or "Не удалось переключить вывод звука"
+
+    rc_sinks, out_sinks, _ = _run(["pactl", "-f", "json", "list", "sinks"])
+    if rc_sinks == 0 and out_sinks:
+        try:
+            for s in json.loads(out_sinks):
+                if s.get("name") == sink_name:
+                    obj_id = (s.get("properties") or {}).get("object.id")
+                    if obj_id:
+                        _run(["wpctl", "set-default", str(obj_id)])
+                    break
+        except json.JSONDecodeError:
+            pass
+
+    moved = 0
+    rc_in, out_in, _ = _run(["pactl", "-f", "json", "list", "sink-inputs"])
+    if rc_in == 0 and out_in:
+        try:
+            for stream in json.loads(out_in):
+                props = stream.get("properties") or {}
+                if stream.get("client") is None:
+                    continue
+                if props.get("node.virtual") == "true" or props.get("node.link-group"):
+                    continue
+                idx = stream.get("index")
+                if idx is not None:
+                    rc_mv, _, _ = _run(["pactl", "move-sink-input", str(idx), sink_name])
+                    if rc_mv == 0:
+                        moved += 1
+        except json.JSONDecodeError:
+            pass
+
+    msg = f"Вывод переключён (потоков: {moved})" if moved else "Вывод звука переключён"
+    return True, msg
+
+
 def execute_action(action: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
     """Execute a validated remote control action and return status."""
     data = payload or {}
@@ -552,8 +595,7 @@ def execute_action(action: str, payload: dict[str, Any] | None = None) -> dict[s
         sink_name = str(data.get("name", "")).strip()
         if not sink_name:
             return {"ok": False, "message": "Не указано устройство вывода"}
-        rc, _, err = _run(["pactl", "set-default-sink", sink_name])
-        ok, message = (rc == 0), ("Вывод звука переключён" if rc == 0 else err)
+        ok, message = _switch_audio_sink(sink_name)
 
     elif action == "brightness_set":
         ok, message = _set_brightness_percent(int(data.get("value", 50)))

@@ -1,0 +1,12 @@
+[Unit]
+Description=Linux Hyprland iPhone Remote Control Server
+After=graphical-session.target pipewire.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -u %h/iphone-pc-remote/server.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

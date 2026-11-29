@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="180" y2="180" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1c1f26"/>
+      <stop offset="100%" stop-color="#090a0d"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="45" y1="35" x2="135" y2="145" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#409cff"/>
+      <stop offset="100%" stop-color="#0a84ff"/>
+    </linearGradient>
+  </defs>
+  <rect width="180" height="180" rx="40" fill="url(#bg)"/>
+  <rect x="4" y="4" width="172" height="172" rx="36" stroke="rgba(255,255,255,0.12)" stroke-width="2"/>
+  <!-- iOS Control Center inspired dual pill + power ring -->
+  <rect x="34" y="38" width="48" height="104" rx="22" fill="rgba(255,255,255,0.11)" stroke="rgba(255,255,255,0.16)" stroke-width="1.5"/>
+  <rect x="34" y="84" width="48" height="58" rx="22" fill="#ffffff"/>
+  <circle cx="58" cy="116" r="5" fill="#111318"/>
+  <rect x="96" y="38" width="50" height="48" rx="20" fill="url(#accent)"/>
+  <circle cx="121" cy="62" r="10" stroke="#ffffff" stroke-width="3.2"/>
+  <rect x="96" y="96" width="50" height="46" rx="20" fill="rgba(255,255,255,0.11)" stroke="rgba(255,255,255,0.16)" stroke-width="1.5"/>
+  <circle cx="121" cy="119" r="7" fill="#30d158"/>
+</svg>

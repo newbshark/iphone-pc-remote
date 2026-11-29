@@ -1,0 +1,15 @@
+# Local auth secrets (auto-generated with 0600 permissions)
+.remote_auth.json
+
+# Python bytecode & environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# Backups, logs, OS junk
+*.bak*
+*.log
+.DS_Store
+.env*

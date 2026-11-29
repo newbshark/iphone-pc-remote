@@ -1,0 +1,15 @@
+{
+  "name": "ThinkPad Пульт",
+  "short_name": "PC Пульт",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0c0e13",
+  "theme_color": "#0c0e13",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

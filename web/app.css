@@ -1099,3 +1099,165 @@ html, body {
     animation: none !important;
   }
 }
+
+/* Touchpad */
+.tp-status {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-tertiary, rgba(235, 235, 245, 0.5));
+  margin-left: 6px;
+}
+
+.tp-sens {
+  display: flex;
+  gap: 4px;
+}
+
+.tp-sens-btn {
+  background: rgba(118, 118, 128, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: rgba(235, 235, 245, 0.78);
+  border-radius: 8px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tp-sens-btn.active {
+  background: var(--ios-blue, #0a84ff);
+  color: #fff;
+  border-color: transparent;
+}
+
+.tp-wrap {
+  display: flex;
+  gap: 8px;
+  height: 210px;
+}
+
+.tp-area {
+  flex: 1;
+  height: 100%;
+  border-radius: 14px;
+  background: radial-gradient(circle at center, rgba(255, 255, 255, 0.06) 0%, rgba(0, 0, 0, 0.32) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  touch-action: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  user-select: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  padding: 12px;
+  text-align: center;
+  font-size: 12px;
+  color: rgba(235, 235, 245, 0.45);
+  position: relative;
+  overflow: hidden;
+}
+
+.tp-area.active {
+  border-color: var(--ios-blue, #0a84ff);
+}
+
+.tp-area.dragging {
+  border-color: #ffd60a;
+  box-shadow: inset 0 0 14px rgba(255, 214, 10, 0.18);
+}
+
+.tp-hint {
+  font-size: 11px;
+  color: rgba(235, 235, 245, 0.3);
+}
+
+.tp-dot {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: rgba(10, 132, 255, 0.32);
+  border: 1.5px solid #0a84ff;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  display: none;
+}
+
+.tp-scroll {
+  width: 36px;
+  height: 100%;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 0;
+  font-size: 11px;
+  color: rgba(235, 235, 245, 0.45);
+}
+
+.tp-scroll.active {
+  border-color: #30d158;
+  color: #30d158;
+}
+
+.tp-scroll-lbl {
+  writing-mode: vertical-rl;
+  font-size: 9px;
+  letter-spacing: 1px;
+}
+
+.tp-btns {
+  display: grid;
+  grid-template-columns: 2fr 1.3fr 1fr 2fr;
+  gap: 8px;
+}
+
+.tp-btns .glass-btn.drag-on {
+  background: #ffd60a;
+  color: #000;
+}
+
+/* Move active window to workspace */
+.move-ws-wrap {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.move-ws-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(235, 235, 245, 0.55);
+}
+
+.move-ws-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+
+.move-ws-btn {
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(118, 118, 128, 0.22);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.move-ws-btn.scratch {
+  color: #ffd60a;
+}

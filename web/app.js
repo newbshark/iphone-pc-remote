@@ -451,11 +451,243 @@
       els.authOverlay.classList.add("hidden");
       els.pinInput.value = "";
       refreshState();
+      connectMouseWS();
     } catch (_) {
       els.authError.textContent = "Сервер недоступен";
       els.authError.classList.remove("hidden");
     }
   });
+
+  // Touchpad (WebSocket + HTTP fallback + Acceleration)
+  let tpSens = 1.7;
+  let dragLocked = false;
+  let mouseWs = null;
+  let mouseWsReady = false;
+  let pendingDx = 0;
+  let pendingDy = 0;
+  let pendingWheel = 0;
+  let mouseSending = false;
+
+  const tpModeEl = $("tp-mode");
+  const tpArea = $("tp-area");
+  const tpDot = $("tp-dot");
+  const tpScroll = $("tp-scroll");
+  const tpDragBtn = $("tp-drag");
+
+  function connectMouseWS() {
+    if (!tpModeEl) return;
+    if (mouseWs && (mouseWs.readyState === WebSocket.OPEN || mouseWs.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const q = token ? `?token=${encodeURIComponent(token)}` : "";
+    try {
+      mouseWs = new WebSocket(`${proto}//${window.location.host}/ws/mouse${q}`);
+      mouseWs.onopen = () => {
+        mouseWsReady = true;
+        tpModeEl.textContent = "● WS";
+        tpModeEl.style.color = "#30d158";
+      };
+      mouseWs.onclose = () => {
+        mouseWsReady = false;
+        tpModeEl.textContent = "○ HTTP";
+        tpModeEl.style.color = "#ffd60a";
+        setTimeout(connectMouseWS, 2500);
+      };
+      mouseWs.onerror = () => {
+        mouseWsReady = false;
+      };
+    } catch (_) {
+      tpModeEl.textContent = "○ HTTP";
+    }
+  }
+
+  function sendMouseRaw(payload) {
+    if (mouseWsReady && mouseWs && mouseWs.readyState === WebSocket.OPEN) {
+      mouseWs.send(JSON.stringify(payload));
+      return;
+    }
+    api("/api/mouse", { method: "POST", body: payload }).catch(() => {});
+  }
+
+  function flushMouse() {
+    const dx = Math.trunc(pendingDx);
+    const dy = Math.trunc(pendingDy);
+    const wheel = Math.trunc(pendingWheel);
+    if (!dx && !dy && !wheel) return;
+
+    if (mouseWsReady && mouseWs && mouseWs.readyState === WebSocket.OPEN) {
+      pendingDx -= dx;
+      pendingDy -= dy;
+      pendingWheel -= wheel;
+      mouseWs.send(JSON.stringify({ dx, dy, wheel }));
+      return;
+    }
+    if (mouseSending) return;
+    pendingDx -= dx;
+    pendingDy -= dy;
+    pendingWheel -= wheel;
+    mouseSending = true;
+    api("/api/mouse", { method: "POST", body: { dx, dy, wheel } })
+      .catch(() => {})
+      .finally(() => {
+        mouseSending = false;
+        if (Math.trunc(pendingDx) || Math.trunc(pendingDy) || Math.trunc(pendingWheel)) {
+          flushMouse();
+        }
+      });
+  }
+
+  function toggleTpDrag() {
+    dragLocked = !dragLocked;
+    if (tpDragBtn) {
+      tpDragBtn.classList.toggle("drag-on", dragLocked);
+      tpDragBtn.textContent = dragLocked ? "Отпустить" : "Зажать";
+    }
+    if (tpArea) tpArea.classList.toggle("dragging", dragLocked);
+    sendMouseRaw(dragLocked ? { down: "left" } : { up: "left" });
+  }
+
+  function applyAccel(dx, dy) {
+    const dist = Math.hypot(dx, dy);
+    const accel = Math.min(2.2, 0.75 + dist * 0.06) * tpSens;
+    return [dx * accel, dy * accel];
+  }
+
+  document.querySelectorAll(".tp-sens-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      tpSens = parseFloat(btn.dataset.sens || "1.7");
+      document.querySelectorAll(".tp-sens-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+    });
+  });
+
+  if ($("tp-lmb")) $("tp-lmb").addEventListener("click", () => (dragLocked ? toggleTpDrag() : sendMouseRaw({ click: "left" })));
+  if (tpDragBtn) tpDragBtn.addEventListener("click", toggleTpDrag);
+  if ($("tp-mmb")) $("tp-mmb").addEventListener("click", () => sendMouseRaw({ click: "middle" }));
+  if ($("tp-rmb")) $("tp-rmb").addEventListener("click", () => sendMouseRaw({ click: "right" }));
+
+  if (tpArea) {
+    let lastX = 0;
+    let lastY = 0;
+    let startTime = 0;
+    let maxTouches = 0;
+    let movedDist = 0;
+    let scrollAccum = 0;
+    let lastTapTime = 0;
+    let holdDragging = false;
+
+    const showDot = (t) => {
+      if (!tpDot) return;
+      const r = tpArea.getBoundingClientRect();
+      tpDot.style.left = `${t.clientX - r.left}px`;
+      tpDot.style.top = `${t.clientY - r.top}px`;
+      tpDot.style.display = "block";
+    };
+
+    tpArea.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      tpArea.classList.add("active");
+      maxTouches = Math.max(maxTouches, e.touches.length);
+      if (e.touches.length === 1) {
+        lastX = e.touches[0].clientX;
+        lastY = e.touches[0].clientY;
+        const now = Date.now();
+        if (now - lastTapTime < 260 && !dragLocked) {
+          holdDragging = true;
+          tpArea.classList.add("dragging");
+          sendMouseRaw({ down: "left" });
+        }
+        startTime = now;
+        movedDist = 0;
+        scrollAccum = 0;
+        showDot(e.touches[0]);
+      } else if (e.touches.length === 2) {
+        lastY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+        if (tpDot) tpDot.style.display = "none";
+      }
+    }, { passive: false });
+
+    tpArea.addEventListener("touchmove", (e) => {
+      e.preventDefault();
+      if (e.touches.length === 1 && maxTouches === 1) {
+        const t = e.touches[0];
+        const dx = t.clientX - lastX;
+        const dy = t.clientY - lastY;
+        lastX = t.clientX;
+        lastY = t.clientY;
+        movedDist += Math.hypot(dx, dy);
+        const [ax, ay] = applyAccel(dx, dy);
+        pendingDx += ax;
+        pendingDy += ay;
+        flushMouse();
+        showDot(t);
+      } else if (e.touches.length === 2) {
+        const avgY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+        const dy = avgY - lastY;
+        lastY = avgY;
+        movedDist += Math.abs(dy);
+        scrollAccum += dy;
+        if (Math.abs(scrollAccum) >= 16) {
+          const steps = Math.trunc(scrollAccum / 16);
+          scrollAccum -= steps * 16;
+          pendingWheel += steps;
+          flushMouse();
+        }
+      }
+    }, { passive: false });
+
+    tpArea.addEventListener("touchend", (e) => {
+      e.preventDefault();
+      if (e.touches.length === 0) {
+        tpArea.classList.remove("active");
+        if (tpDot) tpDot.style.display = "none";
+        const dt = Date.now() - startTime;
+        if (holdDragging) {
+          holdDragging = false;
+          if (!dragLocked) tpArea.classList.remove("dragging");
+          sendMouseRaw({ up: "left" });
+          if (dt < 200 && movedDist < 10) sendMouseRaw({ click: "left" });
+        } else if (dt < 260 && movedDist < 10) {
+          if (maxTouches >= 2) {
+            sendMouseRaw({ click: "right" });
+          } else {
+            lastTapTime = Date.now();
+            sendMouseRaw({ click: "left" });
+          }
+        }
+        maxTouches = 0;
+      }
+    }, { passive: false });
+  }
+
+  if (tpScroll) {
+    let stripLastY = 0;
+    let stripAccum = 0;
+    tpScroll.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      tpScroll.classList.add("active");
+      stripLastY = e.touches[0].clientY;
+      stripAccum = 0;
+    }, { passive: false });
+    tpScroll.addEventListener("touchmove", (e) => {
+      e.preventDefault();
+      const y = e.touches[0].clientY;
+      const dy = y - stripLastY;
+      stripLastY = y;
+      stripAccum += dy;
+      if (Math.abs(stripAccum) >= 16) {
+        const steps = Math.trunc(stripAccum / 16);
+        stripAccum -= steps * 16;
+        pendingWheel += steps;
+        flushMouse();
+      }
+    }, { passive: false });
+    tpScroll.addEventListener("touchend", (e) => {
+      e.preventDefault();
+      tpScroll.classList.remove("active");
+    }, { passive: false });
+  }
 
   async function init() {
     try {
@@ -466,6 +698,7 @@
           els.authOverlay.classList.remove("hidden");
         } else {
           await refreshState();
+          connectMouseWS();
         }
       }
     } catch (_) {}

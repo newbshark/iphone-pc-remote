@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
 import hmac
 import json
 import mimetypes
@@ -11,6 +13,7 @@ import os
 import secrets
 import shutil
 import socket
+import struct
 import subprocess
 import threading
 import time
@@ -121,7 +124,9 @@ class RemoteConfig:
 
 
 class RemoteHandler(BaseHTTPRequestHandler):
-    server_version = "ThinkPadRemote/1.0"
+    protocol_version = "HTTP/1.1"
+    server_version = "ThinkPadRemote/1.1"
+    WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
     @property
     def cfg(self) -> RemoteConfig:
@@ -201,10 +206,83 @@ class RemoteHandler(BaseHTTPRequestHandler):
         data = target.read_bytes()
         self._send_bytes(HTTPStatus.OK, ctype or "application/octet-stream", data, cache="no-cache")
 
+    def _handle_mouse_ws(self) -> None:
+        key = self.headers.get("Sec-WebSocket-Key")
+        if not key:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Missing Sec-WebSocket-Key"})
+            return
+        accept = base64.b64encode(
+            hashlib.sha1((key.strip() + self.WS_GUID).encode("ascii")).digest()
+        ).decode("ascii")
+        self.send_response(101, "Switching Protocols")
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", accept)
+        self.end_headers()
+        self.close_connection = True
+
+        conn = self.connection
+        conn.settimeout(60.0)
+        try:
+            while True:
+                hdr = conn.recv(2)
+                if len(hdr) < 2:
+                    break
+                b1, b2 = hdr[0], hdr[1]
+                opcode = b1 & 0x0F
+                if opcode == 0x8:
+                    break
+                masked = (b2 & 0x80) != 0
+                length = b2 & 0x7F
+                if length == 126:
+                    ext = conn.recv(2)
+                    if len(ext) < 2:
+                        break
+                    length = struct.unpack("!H", ext)[0]
+                elif length == 127:
+                    ext = conn.recv(8)
+                    if len(ext) < 8:
+                        break
+                    length = struct.unpack("!Q", ext)[0]
+                if length > 65536:
+                    break
+                mask = conn.recv(4) if masked else b""
+                if masked and len(mask) < 4:
+                    break
+                payload = bytearray()
+                while len(payload) < length:
+                    chunk = conn.recv(length - len(payload))
+                    if not chunk:
+                        break
+                    payload.extend(chunk)
+                if len(payload) < length:
+                    break
+                if masked:
+                    for i in range(length):
+                        payload[i] ^= mask[i & 3]
+                if opcode == 0x9:
+                    conn.sendall(bytes([0x8A, length]) + bytes(payload))
+                    continue
+                if opcode == 0x1:
+                    try:
+                        data = json.loads(payload.decode("utf-8"))
+                        if isinstance(data, dict):
+                            system_ctrl.mouse_action(data)
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
         query = urllib.parse.parse_qs(parsed.query)
         path = parsed.path
+
+        if path == "/ws/mouse" and self.headers.get("Upgrade", "").lower() == "websocket":
+            if not self._require_auth(query):
+                return
+            self._handle_mouse_ws()
+            return
 
         if path == "/api/health":
             self._send_json(HTTPStatus.OK, {
@@ -291,6 +369,15 @@ class RemoteHandler(BaseHTTPRequestHandler):
             notify = bool(body.get("notify", True))
             res = system_ctrl.set_clipboard(text, notify=notify)
             status = HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST
+            self._send_json(status, res)
+            return
+
+        if path == "/api/mouse":
+            if not self._require_auth(query):
+                return
+            body = self._read_json_body()
+            res = system_ctrl.mouse_action(body)
+            status = HTTPStatus.OK if res.get("ok") else HTTPStatus.INTERNAL_SERVER_ERROR
             self._send_json(status, res)
             return
 

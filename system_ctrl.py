@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
 import shutil
 import socket
+import struct
 import subprocess
+import threading
 import time
 import urllib.parse
 from pathlib import Path
@@ -623,31 +626,42 @@ def execute_action(action: str, payload: dict[str, Any] | None = None) -> dict[s
     elif action == "workspace_switch":
         ws = str(data.get("id", "1"))
         if ws == "scratchpad":
-            rc, _, err = _run(["hyprctl", "dispatch", "togglespecialworkspace"])
+            rc, out, err = _run(["hyprctl", "eval", "hl.dispatch(hl.dsp.workspace.toggle_special())"])
         elif ws.isdigit() and 1 <= int(ws) <= 9:
-            rc, _, err = _run(["hyprctl", "dispatch", "workspace", ws])
+            rc, out, err = _run(["hyprctl", "eval", f"hl.dispatch(hl.dsp.focus({{ workspace = {int(ws)} }}))"])
         else:
             return {"ok": False, "message": "Недопустимый воркспейс"}
-        ok, message = (rc == 0), (f"Рабочий стол {ws}" if rc == 0 else err)
+        ok, message = (rc == 0), (f"Рабочий стол {ws}" if rc == 0 else (err or out or "Ошибка Hyprland"))
 
     elif action == "window_focus":
-        direction = str(data.get("dir", ""))
-        if direction not in ("l", "r", "u", "d"):
+        dir_map = {"l": "left", "r": "right", "u": "up", "d": "down"}
+        direction = dir_map.get(str(data.get("dir", "")))
+        if not direction:
             return {"ok": False, "message": "Недопустимое направление"}
-        rc, _, err = _run(["hyprctl", "dispatch", "movefocus", direction])
-        ok, message = (rc == 0), ("Фокус переключён" if rc == 0 else err)
+        rc, out, err = _run(["hyprctl", "eval", f"hl.dispatch(hl.dsp.focus({{ direction = '{direction}' }}))"])
+        ok, message = (rc == 0), ("Фокус переключён" if rc == 0 else (err or out or "Ошибка Hyprland"))
 
     elif action == "window_fullscreen":
-        rc, _, err = _run(["hyprctl", "dispatch", "fullscreen", "1"])
-        ok, message = (rc == 0), ("Полный экран переключён" if rc == 0 else err)
+        rc, out, err = _run(["hyprctl", "eval", "hl.dispatch(hl.dsp.window.fullscreen({ action = 'toggle' }))"])
+        ok, message = (rc == 0), ("Полный экран переключён" if rc == 0 else (err or out or "Ошибка Hyprland"))
 
     elif action == "window_float":
-        rc, _, err = _run(["hyprctl", "dispatch", "togglefloating"])
-        ok, message = (rc == 0), ("Плавающий режим переключён" if rc == 0 else err)
+        rc, out, err = _run(["hyprctl", "eval", "hl.dispatch(hl.dsp.window.float({ action = 'toggle' }))"])
+        ok, message = (rc == 0), ("Плавающий режим переключён" if rc == 0 else (err or out or "Ошибка Hyprland"))
 
     elif action == "window_close":
-        rc, _, err = _run(["hyprctl", "dispatch", "killactive"])
-        ok, message = (rc == 0), ("Активное окно закрыто" if rc == 0 else err)
+        rc, out, err = _run(["hyprctl", "eval", "hl.dispatch(hl.dsp.window.close())"])
+        ok, message = (rc == 0), ("Активное окно закрыто" if rc == 0 else (err or out or "Ошибка Hyprland"))
+
+    elif action == "window_move_ws":
+        ws = str(data.get("id", "1"))
+        if ws == "scratchpad":
+            rc, out, err = _run(["hyprctl", "eval", "hl.dispatch(hl.dsp.window.move({ workspace = 'special' }))"])
+        elif ws.isdigit() and 1 <= int(ws) <= 9:
+            rc, out, err = _run(["hyprctl", "eval", f"hl.dispatch(hl.dsp.window.move({{ workspace = {int(ws)} }}))"])
+        else:
+            return {"ok": False, "message": "Недопустимый воркспейс"}
+        ok, message = (rc == 0), (f"Окно перенесено на стол {ws}" if rc == 0 else (err or out or "Ошибка Hyprland"))
 
     elif action == "key_press":
         key = str(data.get("key", "")).lower()
@@ -702,3 +716,144 @@ def execute_action(action: str, payload: dict[str, Any] | None = None) -> dict[s
         ok, message = _spawn_detached(["systemctl", "poweroff"])
 
     return {"ok": ok, "message": message}
+
+
+class VirtualMouse:
+    """Zero-dependency Linux /dev/uinput virtual mouse."""
+
+    UI_SET_EVBIT = 0x40045564
+    UI_SET_KEYBIT = 0x40045565
+    UI_SET_RELBIT = 0x40045566
+    UI_DEV_SETUP = 0x405C5503
+    UI_DEV_CREATE = 0x5501
+    UI_DEV_DESTROY = 0x5502
+
+    EV_SYN = 0x00
+    EV_KEY = 0x01
+    EV_REL = 0x02
+
+    REL_X = 0x00
+    REL_Y = 0x01
+    REL_HWHEEL = 0x06
+    REL_WHEEL = 0x08
+
+    BUTTONS = {
+        "left": 0x110,
+        "right": 0x111,
+        "middle": 0x112,
+    }
+
+    def __init__(self) -> None:
+        self._fd: int | None = None
+        self._lock = threading.Lock()
+
+    def _ensure_open(self) -> None:
+        if self._fd is not None:
+            return
+        fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+        try:
+            fcntl.ioctl(fd, self.UI_SET_EVBIT, self.EV_SYN)
+            fcntl.ioctl(fd, self.UI_SET_EVBIT, self.EV_KEY)
+            for code in self.BUTTONS.values():
+                fcntl.ioctl(fd, self.UI_SET_KEYBIT, code)
+            fcntl.ioctl(fd, self.UI_SET_EVBIT, self.EV_REL)
+            for rel in (self.REL_X, self.REL_Y, self.REL_WHEEL, self.REL_HWHEEL):
+                fcntl.ioctl(fd, self.UI_SET_RELBIT, rel)
+            setup = struct.pack("HHHH80sI", 0x03, 0x1234, 0x5679, 1, b"iPhone Remote Touchpad", 0)
+            fcntl.ioctl(fd, self.UI_DEV_SETUP, setup)
+            fcntl.ioctl(fd, self.UI_DEV_CREATE)
+            time.sleep(0.05)
+            self._fd = fd
+        except Exception:
+            os.close(fd)
+            raise
+
+    def _emit(self, ev_type: int, code: int, value: int) -> None:
+        assert self._fd is not None
+        os.write(self._fd, struct.pack("llHHi", 0, 0, ev_type, code, int(value)))
+
+    def _syn(self) -> None:
+        self._emit(self.EV_SYN, 0, 0)
+
+    def _reset(self) -> None:
+        if self._fd is not None:
+            try:
+                fcntl.ioctl(self._fd, self.UI_DEV_DESTROY)
+            except Exception:
+                pass
+            try:
+                os.close(self._fd)
+            except Exception:
+                pass
+            self._fd = None
+
+    def handle(self, payload: dict[str, Any]) -> bool:
+        with self._lock:
+            for _ in range(2):
+                try:
+                    self._ensure_open()
+                    dx = int(round(float(payload.get("dx", 0))))
+                    dy = int(round(float(payload.get("dy", 0))))
+                    wheel = int(round(float(payload.get("wheel", 0))))
+                    hwheel = int(round(float(payload.get("hwheel", 0))))
+
+                    moved = False
+                    if dx:
+                        self._emit(self.EV_REL, self.REL_X, dx)
+                        moved = True
+                    if dy:
+                        self._emit(self.EV_REL, self.REL_Y, dy)
+                        moved = True
+                    if wheel:
+                        self._emit(self.EV_REL, self.REL_WHEEL, wheel)
+                        moved = True
+                    if hwheel:
+                        self._emit(self.EV_REL, self.REL_HWHEEL, hwheel)
+                        moved = True
+                    if moved:
+                        self._syn()
+
+                    if "down" in payload:
+                        code = self.BUTTONS.get(str(payload["down"]))
+                        if code:
+                            self._emit(self.EV_KEY, code, 1)
+                            self._syn()
+
+                    if "up" in payload:
+                        code = self.BUTTONS.get(str(payload["up"]))
+                        if code:
+                            self._emit(self.EV_KEY, code, 0)
+                            self._syn()
+
+                    if "click" in payload:
+                        code = self.BUTTONS.get(str(payload["click"]))
+                        if code:
+                            self._emit(self.EV_KEY, code, 1)
+                            self._syn()
+                            time.sleep(0.015)
+                            self._emit(self.EV_KEY, code, 0)
+                            self._syn()
+
+                    if "dblclick" in payload:
+                        code = self.BUTTONS.get(str(payload["dblclick"]), self.BUTTONS["left"])
+                        for _ in range(2):
+                            self._emit(self.EV_KEY, code, 1)
+                            self._syn()
+                            time.sleep(0.015)
+                            self._emit(self.EV_KEY, code, 0)
+                            self._syn()
+                            time.sleep(0.05)
+
+                    return True
+                except OSError:
+                    self._reset()
+            return False
+
+
+_MOUSE = VirtualMouse()
+
+
+def mouse_action(payload: dict[str, Any]) -> dict[str, Any]:
+    """Execute a virtual mouse move, scroll, or click via /dev/uinput."""
+    ok = _MOUSE.handle(payload)
+    return {"ok": ok} if ok else {"ok": False, "error": "Не удалось открыть /dev/uinput"}
